@@ -20,3 +20,6 @@ Listings/
 # ===== 调试器日志 =====
 JLinkLog.txt
 *.log
+
+# ===== 命令行编译日志 =====
+build_log.txt

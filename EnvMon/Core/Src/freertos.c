@@ -26,6 +26,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include"OLED.h"
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -115,13 +117,21 @@ void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN StartDefaultTask */
   /* Infinite loop */
-  for(;;)
-  {
-		HAL_GPIO_WritePin(GPIOA,LED_G_Pin,GPIO_PIN_RESET);
-    osDelay(500);
-		HAL_GPIO_WritePin(LED_G_GPIO_Port,LED_G_Pin,GPIO_PIN_SET);
-		osDelay(500);
-  }
+	OLED_Init();                              /* 初始化OLED（此刻I2C1已由main()初始化好） */
+	OLED_Clear();                             /* 清屏，全黑 */
+
+	OLED_ShowString(8, 24, "EnvMon Station", OLED_8X16);   /* 第一行字：坐标(8,24) */
+	OLED_ShowString(40, 40, "Hello!", OLED_8X16);          /* 第二行字：坐标(40,40) */
+	OLED_Update();                             /* 把画好的内容发送到屏幕 */
+
+	for(;;)
+	{
+			HAL_GPIO_WritePin(GPIOA, LED_G_Pin, GPIO_PIN_RESET);
+			osDelay(500);
+			HAL_GPIO_WritePin(GPIOA, LED_G_Pin, GPIO_PIN_SET);
+			osDelay(500);
+	}
+
   /* USER CODE END StartDefaultTask */
 }
 
