@@ -27,6 +27,8 @@
 /* USER CODE BEGIN Includes */
 
 #include"OLED.h"
+#include<stdio.h>
+#include"adc.h"
 
 /* USER CODE END Includes */
 
@@ -47,6 +49,9 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
+
+uint16_t adc_buf[4];   /* DMAæ¬è¿çš„ç›®æ ‡ï¼š4ä¸ªé€šé“çš„åŸå§‹è¯»æ•° */
+
 
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
@@ -117,15 +122,17 @@ void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN StartDefaultTask */
   /* Infinite loop */
-	OLED_Init();                              /* ³õÊ¼»¯OLED£¨´Ë¿ÌI2C1ÒÑÓÉmain()³õÊ¼»¯ºÃ£© */
-	OLED_Clear();                             /* ÇåÆÁ£¬È«ºÚ */
+	OLED_Init();                              /* ï¿½ï¿½Ê¼ï¿½ï¿½OLEDï¿½ï¿½ï¿½Ë¿ï¿½I2C1ï¿½ï¿½ï¿½ï¿½main()ï¿½ï¿½Ê¼ï¿½ï¿½ï¿½Ã£ï¿½ */
+	OLED_Clear();                             /* ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ */
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, 4);  /* æ–°å¢ï¼šå¯åŠ¨ADC+DMAï¼Œä¹‹åæ•°æ®è‡ªåŠ¨è¿›æ•°ç»„ */
 
-	OLED_ShowString(8, 24, "EnvMon Station", OLED_8X16);   /* µÚÒ»ĞĞ×Ö£º×ø±ê(8,24) */
-	OLED_ShowString(40, 40, "Hello!", OLED_8X16);          /* µÚ¶şĞĞ×Ö£º×ø±ê(40,40) */
-	OLED_Update();                             /* °Ñ»­ºÃµÄÄÚÈİ·¢ËÍµ½ÆÁÄ» */
+	OLED_ShowString(8, 24, "EnvMon Station", OLED_8X16);   /* ï¿½ï¿½Ò»ï¿½ï¿½ï¿½Ö£ï¿½ï¿½ï¿½ï¿½ï¿½(8,24) */
+	OLED_ShowString(40, 40, "Hello!", OLED_8X16);          /* ï¿½Ú¶ï¿½ï¿½ï¿½ï¿½Ö£ï¿½ï¿½ï¿½ï¿½ï¿½(40,40) */
+	OLED_Update();                             /* ï¿½Ñ»ï¿½ï¿½Ãµï¿½ï¿½ï¿½ï¿½İ·ï¿½ï¿½Íµï¿½ï¿½ï¿½Ä» */
 
 	for(;;)
-	{
+	{    printf("Rain:%4u  Soil:%4u  Light:%4u  Temp:%4u\r\n",
+           adc_buf[0], adc_buf[1], adc_buf[2], adc_buf[3]);  /* æ–°å¢ */
 			HAL_GPIO_WritePin(GPIOA, LED_G_Pin, GPIO_PIN_RESET);
 			osDelay(500);
 			HAL_GPIO_WritePin(GPIOA, LED_G_Pin, GPIO_PIN_SET);
