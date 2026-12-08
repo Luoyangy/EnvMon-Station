@@ -29,6 +29,7 @@
 #include"OLED.h"
 #include<stdio.h>
 #include"adc.h"
+#include"dht11.h"
 
 /* USER CODE END Includes */
 
@@ -123,6 +124,7 @@ void StartDefaultTask(void *argument)
   /* USER CODE BEGIN StartDefaultTask */
   /* Infinite loop */
 	OLED_Init();                              /* ��ʼ��OLED���˿�I2C1����main()��ʼ���ã� */
+	DWT_Init();     /* 启动DWT计时器，DHT11_Read依赖它 */
 	OLED_Clear();                             /* ������ȫ�� */
   HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, 4);  /* 新增：启动ADC+DMA，之后数据自动进数组 */
 
@@ -137,6 +139,13 @@ void StartDefaultTask(void *argument)
 			osDelay(500);
 			HAL_GPIO_WritePin(GPIOA, LED_G_Pin, GPIO_PIN_SET);
 			osDelay(500);
+			uint8_t humi = 0, temp = 0;
+	if (DHT11_Read(&humi, &temp) == 0) {
+			printf("Humi:%d%%RH  Temp:%dC\r\n", humi, temp);
+	} else {
+			printf("DHT11 read fail\r\n");
+	}
+
 	}
 
   /* USER CODE END StartDefaultTask */
