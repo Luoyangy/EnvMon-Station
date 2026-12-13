@@ -41,6 +41,9 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
+#define RAIN_ALARM_RAW  700u   /* 雨量报警阈值（原始ADC值），换成你③实测的中间值 */
+
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -186,6 +189,7 @@ void SensorTask(void *argument)
     EnvData pkg;
   	DWT_Init();
 	  HAL_ADC_Start_DMA(&hadc1,(uint32_t*)adc_buf,4);
+	  osDelay(1500);
      for(;;)
     {
         pkg.adc[0] = adc_buf[0];   /* 雨量 */
@@ -196,8 +200,16 @@ void SensorTask(void *argument)
 				if (osMessageQueuePut(dispQueue, &pkg, 0, 0) != osOK) drop_cnt++;
       	if (osMessageQueuePut(logQueue,  &pkg, 0, 0) != osOK) drop_cnt++;
 			  if (pkg.dht_ok != 0) dht_fail++;
+				static uint8_t rain_cnt = 0;
+					if (adc_buf[0] > RAIN_ALARM_RAW) rain_cnt++;
+					else rain_cnt = 0;
+					if (rain_cnt >= 3)
+							HAL_GPIO_WritePin(Buzzer_GPIO_Port, Buzzer_Pin, GPIO_PIN_SET);
+					else
+							HAL_GPIO_WritePin(Buzzer_GPIO_Port, Buzzer_Pin, GPIO_PIN_RESET);
+
         up_s++;
-        osDelay(1000);
+        osDelay(1200);
     }
 }
 
