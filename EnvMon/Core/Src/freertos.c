@@ -63,6 +63,11 @@ osMessageQueueId_t dispQueue;   /* 显示任务专用队列（快递柜A） */
 osMessageQueueId_t logQueue;    /* 打印任务专用队列（快递柜B） */
 
 uint16_t adc_buf[4];   /* DMA搬运的目标：4个通道的原始读数 */
+uint32_t up_s;      /* 系统运行秒数 */
+uint32_t sent_cnt;  /* 已发包裹数 */
+uint32_t drop_cnt;  /* 丢包数（柜满被拒） */
+uint32_t dht_fail;  /* DHT11 失败次数 */
+
 
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
@@ -188,8 +193,10 @@ void SensorTask(void *argument)
         pkg.adc[2] = adc_buf[2];   /* 光敏 */
         pkg.adc[3] = adc_buf[3];   /* 热敏 */
         pkg.dht_ok = DHT11_Read(&pkg.humi, &pkg.temp);  /* 0成功 1失败 */
-        osMessageQueuePut(dispQueue, &pkg, 0, 0);   /* 不等，塞不进就丢这包 */
-        osMessageQueuePut(logQueue,  &pkg, 0, 0);
+				if (osMessageQueuePut(dispQueue, &pkg, 0, 0) != osOK) drop_cnt++;
+      	if (osMessageQueuePut(logQueue,  &pkg, 0, 0) != osOK) drop_cnt++;
+			  if (pkg.dht_ok != 0) dht_fail++;
+        up_s++;
         osDelay(1000);
     }
 }
@@ -214,7 +221,9 @@ void DisplayTask(void *argument)
             else
                 sprintf(line, "DHT11 FAIL");
             OLED_ShowString(0, 20, line, OLED_6X8);
-            OLED_ShowString(0, 30, "EnvMon Station", OLED_6X8);
+							sprintf(line, "Up:%3us D:%u F:%u", up_s, drop_cnt, dht_fail);
+	          OLED_ShowString(0, 30, line, OLED_6X8);   /* 原来这句不变，只是显示的字符串换了 */
+
             OLED_Update();
         }
     }
@@ -228,10 +237,10 @@ void MonitorTask(void *argument)
     {
         if (osMessageQueueGet(logQueue, &pkg, NULL, osWaitForever) == osOK)
         {
-            printf("Rain:%4u Soil:%4u Light:%4u NTC:%4u | Humi:%d%%RH T:%dC %s\r\n",
+					printf("Rain:%4u Soil:%4u Light:%4u NTC:%4u | Humi:%d%%RH T:%dC %s Up:%us\r\n",
                    pkg.adc[0], pkg.adc[1], pkg.adc[2], pkg.adc[3],
                    pkg.humi, pkg.temp,
-                   pkg.dht_ok ? "[DHT FAIL]" : "");
+                   pkg.dht_ok ? "[DHT FAIL]" : "",up_s);
         }
     }
 }
