@@ -4,6 +4,7 @@ Listings/
 *.uvguix.*
 *.uvgx.*
 *.bak
+*.map
 
 # ===== C 编译中间文件 =====
 *.o

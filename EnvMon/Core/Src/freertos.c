@@ -51,8 +51,18 @@
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 
-uint16_t adc_buf[4];   /* DMA搬运的目标：4个通道的原始读数 */
+/* 一次环境数据的"包裹"：从采集任务寄往收件任务 */
+typedef struct {
+    uint16_t adc[4];    /* 雨量/土壤/光敏/热敏 原始读数 */
+    uint8_t  humi;      /* 湿度整数 */
+    uint8_t  temp;      /* 温度整数 */
+    uint8_t  dht_ok;    /* DHT11读取是否成功 0成功 1失败 */
+} EnvData;
 
+osMessageQueueId_t dispQueue;   /* 显示任务专用队列（快递柜A） */
+osMessageQueueId_t logQueue;    /* 打印任务专用队列（快递柜B） */
+
+uint16_t adc_buf[4];   /* DMA搬运的目标：4个通道的原始读数 */
 
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
@@ -65,6 +75,34 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
+
+/* 用户任务：按功能拆分，各管各的 */
+void SensorTask(void *argument);
+void DisplayTask(void *argument);
+void MonitorTask(void *argument);
+void HeartbeatTask(void *argument);
+
+const osThreadAttr_t sensorTask_attributes = {
+  .name = "sensorTask",
+  .stack_size = 256 * 4,                      /* 要调DHT11和打包，给大点 */
+  .priority = (osPriority_t) osPriorityNormal,
+};
+const osThreadAttr_t displayTask_attributes = {
+  .name = "displayTask",
+  .stack_size = 256 * 4,                      /* sprintf吃栈 */
+  .priority = (osPriority_t) osPriorityNormal,
+};
+const osThreadAttr_t monitorTask_attributes = {
+  .name = "monitorTask",
+  .stack_size = 256 * 4,                      /* printf吃栈 */
+  .priority = (osPriority_t) osPriorityNormal,
+};
+const osThreadAttr_t heartbeatTask_attributes = {
+  .name = "heartbeatTask",
+  .stack_size = 128 * 4,                      /* 只闪灯，最小够用 */
+  .priority = (osPriority_t) osPriorityLow,
+};
+
 
 /* USER CODE END FunctionPrototypes */
 
@@ -95,6 +133,8 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_TIMERS */
 
   /* USER CODE BEGIN RTOS_QUEUES */
+	dispQueue = osMessageQueueNew(4, sizeof(EnvData), NULL);
+	logQueue  = osMessageQueueNew(4, sizeof(EnvData), NULL);
   /* add queues, ... */
   /* USER CODE END RTOS_QUEUES */
 
@@ -103,6 +143,10 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
+	osThreadNew(SensorTask,     NULL, &sensorTask_attributes);
+	osThreadNew(DisplayTask,    NULL, &displayTask_attributes);
+	osThreadNew(MonitorTask,    NULL, &monitorTask_attributes);
+	osThreadNew(HeartbeatTask,  NULL, &heartbeatTask_attributes);
   /* add threads, ... */
   /* USER CODE END RTOS_THREADS */
 
@@ -123,36 +167,85 @@ void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN StartDefaultTask */
   /* Infinite loop */
-	OLED_Init();                              /* ��ʼ��OLED���˿�I2C1����main()��ʼ���ã� */
-	DWT_Init();     /* 启动DWT计时器，DHT11_Read依赖它 */
-	OLED_Clear();                             /* ������ȫ�� */
-  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, 4);  /* 新增：启动ADC+DMA，之后数据自动进数组 */
-
-	OLED_ShowString(8, 24, "EnvMon Station", OLED_8X16);   /* ��һ���֣�����(8,24) */
-	OLED_ShowString(40, 40, "Hello!", OLED_8X16);          /* �ڶ����֣�����(40,40) */
-	OLED_Update();                             /* �ѻ��õ����ݷ��͵���Ļ */
-
-	for(;;)
-	{    printf("Rain:%4u  Soil:%4u  Light:%4u  Temp:%4u\r\n",
-           adc_buf[0], adc_buf[1], adc_buf[2], adc_buf[3]);  /* 新增 */
-			HAL_GPIO_WritePin(GPIOA, LED_G_Pin, GPIO_PIN_RESET);
-			osDelay(500);
-			HAL_GPIO_WritePin(GPIOA, LED_G_Pin, GPIO_PIN_SET);
-			osDelay(500);
-			uint8_t humi = 0, temp = 0;
-	if (DHT11_Read(&humi, &temp) == 0) {
-			printf("Humi:%d%%RH  Temp:%dC\r\n", humi, temp);
-	} else {
-			printf("DHT11 read fail\r\n");
-	}
-
-	}
-
+  /* 功能已拆分到4个任务，此处留空兜底 */
+  for(;;) { osDelay(1000); }
   /* USER CODE END StartDefaultTask */
 }
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+
+/* 采集任务：每1s打包一次环境数据，抄送两份到显示/打印队列 */
+void SensorTask(void *argument)
+{
+    EnvData pkg;
+  	DWT_Init();
+	  HAL_ADC_Start_DMA(&hadc1,(uint32_t*)adc_buf,4);
+     for(;;)
+    {
+        pkg.adc[0] = adc_buf[0];   /* 雨量 */
+        pkg.adc[1] = adc_buf[1];   /* 土壤 */
+        pkg.adc[2] = adc_buf[2];   /* 光敏 */
+        pkg.adc[3] = adc_buf[3];   /* 热敏 */
+        pkg.dht_ok = DHT11_Read(&pkg.humi, &pkg.temp);  /* 0成功 1失败 */
+        osMessageQueuePut(dispQueue, &pkg, 0, 0);   /* 不等，塞不进就丢这包 */
+        osMessageQueuePut(logQueue,  &pkg, 0, 0);
+        osDelay(1000);
+    }
+}
+
+/* 显示任务：阻塞等队列，来一包刷一屏 */
+void DisplayTask(void *argument)
+{
+    EnvData pkg;
+    char line[24];
+	  OLED_Init();
+    OLED_Clear();
+    for(;;)
+    {
+        if (osMessageQueueGet(dispQueue, &pkg, NULL, osWaitForever) == osOK)
+        {
+            sprintf(line, "Rain:%4u Soil:%4u",  pkg.adc[0], pkg.adc[1]);
+            OLED_ShowString(0, 0,  line, OLED_6X8);
+            sprintf(line, "Ligt:%4u NTC:%4u",   pkg.adc[2], pkg.adc[3]);
+            OLED_ShowString(0, 10, line, OLED_6X8);
+            if (pkg.dht_ok == 0)
+                sprintf(line, "Humi:%d%%  T:%dC", pkg.humi, pkg.temp);
+            else
+                sprintf(line, "DHT11 FAIL");
+            OLED_ShowString(0, 20, line, OLED_6X8);
+            OLED_ShowString(0, 30, "EnvMon Station", OLED_6X8);
+            OLED_Update();
+        }
+    }
+}
+
+/* 打印任务：阻塞等队列，来一包打一条 */
+void MonitorTask(void *argument)
+{
+    EnvData pkg;
+    for(;;)
+    {
+        if (osMessageQueueGet(logQueue, &pkg, NULL, osWaitForever) == osOK)
+        {
+            printf("Rain:%4u Soil:%4u Light:%4u NTC:%4u | Humi:%d%%RH T:%dC %s\r\n",
+                   pkg.adc[0], pkg.adc[1], pkg.adc[2], pkg.adc[3],
+                   pkg.humi, pkg.temp,
+                   pkg.dht_ok ? "[DHT FAIL]" : "");
+        }
+    }
+}
+
+/* 心跳任务：只管闪灯，证明系统活着 */
+void HeartbeatTask(void *argument)
+{
+    for(;;)
+    {
+        HAL_GPIO_TogglePin(GPIOA, LED_G_Pin);
+        osDelay(500);
+    }
+}
+
 
 /* USER CODE END Application */
 
