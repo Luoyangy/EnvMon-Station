@@ -63,6 +63,7 @@ typedef struct {
     uint8_t  humi;      /* 湿度整数 */
     uint8_t  temp;      /* 温度整数 */
     uint8_t  dht_ok;    /* DHT11读取是否成功 0成功 1失败 */
+    int16_t  ntc_t10;   /* NTC温度×10（253 = 25.3°C），Sensor算好放进来 */
 } EnvData;
 
 osMessageQueueId_t dispQueue;   /* 显示任务专用队列（快递柜A） */
@@ -196,6 +197,31 @@ static uint8_t map_pct(uint16_t x, uint16_t lo, uint16_t hi)
     return (uint8_t)pct;
 }
 
+/* NTC温度查找表：B=3950, R25=10k, R_fixed=10k, NTC在接地端
+   下标0~7 对应温度 -10,0,10,20,30,40,50,60°C
+   ADC值随温度升高递减（NTC越热阻值越小） */
+static const uint16_t ntc_adc_table[8] =
+    {3495, 3157, 2738, 2278, 1825, 1419, 1081, 815};
+
+/* ADC → 温度，返回值×10带1位小数（253 = 25.3°C），超出表范围限幅 */
+static int16_t adc_to_temp(uint16_t adc)
+{
+    int32_t i;
+    if (adc >= ntc_adc_table[0]) return -100;   /* 比-10°C还冷 → 限幅-10.0 */
+    if (adc <= ntc_adc_table[7]) return 600;    /* 比60°C还热 → 限幅60.0 */
+    for (i = 0; i < 7; i++)
+    {
+        if (adc <= ntc_adc_table[i] && adc >= ntc_adc_table[i + 1])
+        {
+            int32_t t10 = (-10 + i * 10) * 10;   /* 段左端温度×10 */
+            int32_t span = ntc_adc_table[i] - ntc_adc_table[i + 1]; /* 本段跨度>0 */
+            t10 += (int32_t)(ntc_adc_table[i] - adc) * 100 / span;  /* 先乘后除 */
+            return (int16_t)t10;
+        }
+    }
+    return 0;
+}
+
 
 /* 采集任务：每1s打包一次环境数据，抄送两份到显示/打印队列 */
 void SensorTask(void *argument)
@@ -210,7 +236,9 @@ void SensorTask(void *argument)
         pkg.adc[1] = adc_buf[1];   /* 土壤 */
         pkg.adc[2] = adc_buf[2];   /* 光敏 */
         pkg.adc[3] = adc_buf[3];   /* 热敏 */
-        pkg.dht_ok = DHT11_Read(&pkg.humi, &pkg.temp);  /* 0成功 1失败 */
+        pkg.dht_ok = DHT11_Read(&pkg.humi, &pkg.temp);
+        pkg.ntc_t10 = adc_to_temp(adc_buf[3]);   /* 热敏→温度，算好随包裹发 */
+			/* 0成功 1失败 */
 				if (osMessageQueuePut(dispQueue, &pkg, 0, 0) != osOK) drop_cnt++;
       	if (osMessageQueuePut(logQueue,  &pkg, 0, 0) != osOK) drop_cnt++;
 			  if (pkg.dht_ok != 0) dht_fail++;
@@ -243,8 +271,9 @@ void DisplayTask(void *argument)
 						uint8_t lgt  = 100-map_pct(pkg.adc[2], LGT_BRIGHT , LGT_DARK);
 						sprintf(line, "Soil:%3u%% Ligt:%3u%%", soil, lgt);
             OLED_ShowString(0, 0, line, OLED_6X8);        /* 先贴第一行 */
-            sprintf(line, "Rain:%4u NTC:%4u", pkg.adc[0], pkg.adc[3]);  
+            sprintf(line, "Rain:%4u Tn:%d.%dC", pkg.adc[0], pkg.ntc_t10 / 10, pkg.ntc_t10 % 10);
             OLED_ShowString(0, 10, line, OLED_6X8);
+
             if (pkg.dht_ok == 0)
                 sprintf(line, "Humi:%d%%  T:%dC", pkg.humi, pkg.temp);
             else
