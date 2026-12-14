@@ -42,7 +42,10 @@
 /* USER CODE BEGIN PD */
 
 #define RAIN_ALARM_RAW  700u   /* 雨量报警阈值（原始ADC值），换成你③实测的中间值 */
-
+#define SOIL_DRY    0u    /* 换成①实测值 */
+#define SOIL_WET    4095u /* 换成①实测值 */
+#define LGT_DARK    4095u
+#define LGT_BRIGHT  0u
 
 /* USER CODE END PD */
 
@@ -183,6 +186,17 @@ void StartDefaultTask(void *argument)
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
 
+/* 两点标定：原始值 → 0~100 百分比，带限幅 */
+static uint8_t map_pct(uint16_t x, uint16_t lo, uint16_t hi)
+{
+    uint32_t pct;
+    if (x <= lo) return 0;
+    if (x >= hi) return 100;
+    pct = (uint32_t)(x - lo) * 100u / (hi - lo);   /* 先乘100再除，防截断 */
+    return (uint8_t)pct;
+}
+
+
 /* 采集任务：每1s打包一次环境数据，抄送两份到显示/打印队列 */
 void SensorTask(void *argument)
 {
@@ -224,9 +238,12 @@ void DisplayTask(void *argument)
     {
         if (osMessageQueueGet(dispQueue, &pkg, NULL, osWaitForever) == osOK)
         {
-            sprintf(line, "Rain:%4u Soil:%4u",  pkg.adc[0], pkg.adc[1]);
-            OLED_ShowString(0, 0,  line, OLED_6X8);
-            sprintf(line, "Ligt:%4u NTC:%4u",   pkg.adc[2], pkg.adc[3]);
+											 /* DisplayTask 里，pkg 收到后 */
+						uint8_t soil = map_pct(pkg.adc[1], SOIL_DRY, SOIL_WET);   /* adc[1]是土壤，方向台账对照 */
+						uint8_t lgt  = 100-map_pct(pkg.adc[2], LGT_BRIGHT , LGT_DARK);
+						sprintf(line, "Soil:%3u%% Ligt:%3u%%", soil, lgt);
+            OLED_ShowString(0, 0, line, OLED_6X8);        /* 先贴第一行 */
+            sprintf(line, "Rain:%4u NTC:%4u", pkg.adc[0], pkg.adc[3]);  
             OLED_ShowString(0, 10, line, OLED_6X8);
             if (pkg.dht_ok == 0)
                 sprintf(line, "Humi:%d%%  T:%dC", pkg.humi, pkg.temp);
