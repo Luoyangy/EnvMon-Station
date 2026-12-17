@@ -1,45 +1,159 @@
 # EnvMon-Station 环境监测站
 
-基于 STM32F103C8T6 + FreeRTOS 的多任务环境监测系统：
-实时采集雨量、土壤湿度、光照、热敏温度、空气温湿度（DHT11），
-OLED 本地显示 + 串口输出 + 雨量超阈蜂鸣器报警。
+基于 **STM32F103C8T6 + FreeRTOS（CMSIS-RTOS2）** 的多任务环境监测系统。
 
-## 功能
-- 4 路 ADC 模拟采集（雨量/土壤/光敏/NTC 热敏，PA4~PA7，DMA 循环搬运）
-- DHT11 单总线温湿度（PB5，DWT 微秒延时软件时序）
-- 0.96" OLED 硬件 I2C 显示（PB6/PB7，SSD1306）
-- 雨量超阈报警（PB0 有源蜂鸣器，防抖 3 次确认）
-- 系统自检：运行秒数 / 队列丢包 / DHT 失败计数上屏
+实时采集雨量、土壤湿度、光照强度、热敏温度、空气温湿度五路环境数据，
+OLED 本地显示 + 串口持续输出，雨量超阈值时蜂鸣器自动报警（带防抖）。
 
-## 任务架构（FreeRTOS / CMSIS-RTOS2）
-| 任务 | 职责 | 节奏 |
+## 功能特性
+
+- **4 路模拟采集**：ADC1 + DMA 循环模式自动搬运（雨量 / 土壤 / 光敏 / NTC 热敏，PA4~PA7）
+- **数字温湿度**：DHT11 单总线时序驱动（PB5，DWT 微秒延时，校验和校验）
+- **OLED 显示**：0.96" SSD1306 硬件 I2C1（PB6/PB7 @ 400kHz）
+- **超阈报警**：雨量原始值连续 3 次超阈值才触发蜂鸣器（PB0），防误报
+- **系统自检**：运行秒数 / 队列丢包数 / DHT 失败次数三项健康计数上屏
+- **数据标定**：土壤 / 光敏两点标定换算百分比；NTC 查表法 + 线性插值输出 0.1°C 精度温度
+
+## 硬件清单
+
+| 器件 | 型号 / 规格 | 数量 |
 |---|---|---|
-| SensorTask | ADC 快照 + DHT11 采集 → 打包 EnvData 发双队列 | 1.2s |
-| DisplayTask | 收队列刷 OLED | 事件驱动 |
-| MonitorTask | 收队列 printf 串口 | 事件驱动 |
-| HeartbeatTask | LED 心跳 | 500ms |
-
-## 编译与烧录
-- 环境：STM32CubeMX + Keil MDK5（AC5）
-- 打开 `EnvMon/MDK-ARM/EnvMon.uvprojx`，F7 编译（0 Error 0 Warning）
-- DAP-Link / ST-Link SWD 烧录，或直接用 `MDK-ARM/EnvMon/EnvMon.hex`
+| 主控板 | STM32F103C8T6（72MHz / 64KB Flash / 20KB RAM） | 1 |
+| OLED | 0.96" SSD1306，I2C 接口 | 1 |
+| 温湿度 | DHT11 | 1 |
+| 雨量传感器 | 模拟输出型（SIG） | 1 |
+| 土壤湿度 | 模拟输出型（AO） | 1 |
+| 光敏模块 | 模拟输出型（AO） | 1 |
+| 热敏模块 | MF52 NTC，B=3950 / R25=10kΩ | 1 |
+| 蜂鸣器 | 有源（高电平触发，实测极性为准） | 1 |
+| 调试器 | DAP-Link / ST-Link（SWD） | 1 |
 
 ## 接线
-| 模块 | 引脚 |
-|---|---|
-| OLED I2C | SCL→PB6, SDA→PB7, VCC→3.3V |
-| DHT11 | DATA→PB5, VCC→3.3V |
-| 雨量 SIG | PA4 |
-| 土壤 AO | PA5 |
-| 光敏 AO | PA6 |
-| NTC AO | PA7（模块 VCC 一律 3.3V） |
-| 蜂鸣器 I/O | PB0 |
+
+**⚠️ 所有模拟模块 VCC 一律接 3.3V**（PA4~PA7 非 5V 容忍引脚）。
+
+| 模块 | 引脚 | 说明 |
+|---|---|---|
+| OLED | SCL→PB6，SDA→PB7，VCC→3.3V，GND→GND | 硬件 I2C1，地址 0x3C |
+| DHT11 | DATA→PB5，VCC→3.3V，GND→GND | 单总线，模块自带上拉 |
+| 雨量 SIG | PA4 | ADC1_IN4 |
+| 土壤 AO | PA5 | ADC1_IN5 |
+| 光敏 AO | PA6 | ADC1_IN6 |
+| NTC AO | PA7 | ADC1_IN7 |
+| 蜂鸣器 I/O | PB0 | GPIO 推挽输出 |
+| 心跳 LED | PA2（板载绿色） | 程序控制，无需接线 |
+| 调试串口 | USART1 TX→PA9，RX→PA10 | 115200-8-N-1 |
+| SWD | SWDIO→PA13，SWCLK→PA14 | 烧录 / 调试 |
+
+## 系统架构
+
+```mermaid
+flowchart TB
+    subgraph 采集层
+        A[ADC1 + DMA 循环搬运<br>PA4~PA7 → adc_buf]
+        B[DHT11 单总线读取]
+    end
+    subgraph FreeRTOS 任务层
+        S[SensorTask<br>1.2s 周期]
+        DP[DisplayTask<br>事件驱动]
+        M[MonitorTask<br>事件驱动]
+        H[HeartbeatTask<br>500ms LED]
+    end
+    subgraph 输出层
+        O[OLED 四行显示]
+        U[串口 115200 数据流]
+        Z[蜂鸣器报警]
+    end
+    A --> S
+    B --> S
+    S -- EnvData 拷贝 --> Q1[dispQueue 深度4]
+    S -- EnvData 拷贝 --> Q2[logQueue 深度4]
+    Q1 --> DP --> O
+    Q2 --> M --> U
+    S -. 超阈判断+防抖 .-> Z
+    H --> LED[板载绿灯]
+```
+
+| 任务 | 职责 | 节奏 | 优先级 |
+|---|---|---|---|
+| SensorTask | ADC 快照 + DHT11 采集 → 打包 EnvData → 发双队列 | 1.2s | Normal |
+| DisplayTask | 阻塞收 dispQueue → 刷 OLED | 事件驱动 | Normal |
+| MonitorTask | 阻塞收 logQueue → printf | 事件驱动 | Normal |
+| HeartbeatTask | LED 翻转（调度器心跳指示） | 500ms | Low |
+
+## 软件设计要点
+
+- **双队列解耦**：显示和打印是两个收件人，队列"取走即消失"，故 Sensor 发两份拷贝各进各的柜——生产者消费者完全解耦
+- **事件驱动**：消费者用 `osWaitForever` 阻塞收件，无数据时零 CPU 占用；Sensor 的 Put 超时设 0，柜满丢包绝不拖死采集
+- **两点标定**：`map_pct()` 限幅 + 先乘后除防整数截断；光敏为"越亮越小"型，用 `100 - map_pct()` 反向映射
+- **NTC 查表法**：B 值公式 + 分压公式在 Excel 预计算 ADC-温度对照表（-10~60°C，每 10°C 一档），单片机只做查表 + 线性插值——难算的提前算，用空间换时间
+- **防抖报警**：连续 3 个采样周期（≈3.6s）超阈才触发，单次干扰不误报
+- **健壮性细节**：DHT11 上电暖机 1.5s + 采样间隔 1.2s（手册参数 + 余量）；DWT 超时全部采用无符号差值写法（计数器回绕安全）；任务创建检查堆内存（TOTAL_HEAP_SIZE = 8192）
+
+## 编译与烧录
+
+1. 安装 STM32CubeMX + Keil MDK5（ARM Compiler 5）
+2. 打开 `EnvMon/MDK-ARM/EnvMon.uvprojx`
+3. F7 编译（应 0 Error 0 Warning；中文字库依赖 `--no-multibyte-chars` 编译选项，工程已配好）
+4. 接 DAP-Link / ST-Link，Keil 内下载；或直接烧录 `MDK-ARM/EnvMon/EnvMon.hex`
+5. 如需在 CubeMX 里重新生成代码（Generate Code），USER CODE 区的自定义代码会自动保留
+
+## 使用说明
+
+**OLED 显示（四行，每 1.2s 刷新）**：
+
+```
+Soil: 45% Ligt: 78%    ← 土壤湿度% / 光照%
+Rain: 1234 Tn:25.3C    ← 雨量原始值 / NTC温度
+Humi:62%  T:26C        ← DHT11 空气温湿度
+Up: 120s D:0 F:0       ← 运行秒数 / 丢包数 / DHT失败数
+```
+
+**串口输出（115200，每 1.2s 一行）**：
+
+```
+Rain: 123 Soil: 456 Ligt: 789 Tn:25.3C | Humi:62%RH T:26C  Up:120s
+```
+
+**报警行为**：雨量值持续超阈值约 3.6 秒后蜂鸣器响，擦干后约 3.6 秒停。
 
 ## 目录结构
-EnvMon/
-├── Core/            # CubeMX 生成 + 用户任务代码（freertos.c）
-├── Drivers/BSP/     # OLED / DHT11 板级驱动
-└── MDK-ARM/         # Keil 工程
+
+```
+EnvMon-Station/
+├── README.md
+├── EnvMon/
+│   ├── Core/
+│   │   ├── Src/freertos.c      # 四个任务、队列、报警、标定逻辑（主要用户代码）
+│   │   ├── Src/main.c          # 时钟/外设初始化、printf 重定向
+│   │   └── Inc/                # 头文件与 FreeRTOSConfig.h（堆 8192）
+│   ├── Drivers/
+│   │   ├── BSP/oled/           # SSD1306 驱动（zeruns/江协移植版）
+│   │   ├── BSP/dht11/          # DHT11 单总线驱动（DWT 微秒延时）
+│   │   └── HAL/                # ST HAL 库（CubeMX 生成）
+│   └── MDK-ARM/                # Keil 工程 + 编译产物 hex
+```
+
+## 开发历程
+
+| 阶段 | 内容 |
+|---|---|
+| 阶段 0 | CubeMX 建工程、时钟树 72MHz、FreeRTOS 移植 |
+| 阶段 1.1 | OLED 硬件 I2C 点屏（第三方驱动移植） |
+| 阶段 1.2 | ADC 四通道 + DMA 循环采集 |
+| 阶段 1.3 | DHT11 单总线时序驱动 |
+| 阶段 2.1 | FreeRTOS 四任务拆分 + 双队列解耦 |
+| 阶段 2.2 | 系统自检计数器 |
+| 阶段 2.3 | 雨量报警（GPIO + 防抖） |
+| 阶段 3.1 | 两点标定框架 |
+| 阶段 3.2 | NTC 查表法测温 |
+
+## TODO / 已知问题
+
+- [ ] 土壤 / 光敏端点宏为占位值（0/4095），实测四点填入后标定精度才真正生效
+- [ ] 报警分级（温湿度阈值 → 不同 LED 颜色 + 长短鸣策略）
+- [ ] 预留 USART3（PB10/PB11）用于后续远程上报扩展
 
 ## License
-项目代码 MIT；OLED 驱动基于 zeruns 移植版（LGPL-3.0），保留原协议声明。
+
+本项目自身代码以 MIT 协议发布；OLED 驱动基于 zeruns 的移植版（LGPL-3.0）修改，保留原协议声明。
