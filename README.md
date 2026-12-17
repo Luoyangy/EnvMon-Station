@@ -121,18 +121,41 @@ Rain: 123 Soil: 456 Ligt: 789 Tn:25.3C | Humi:62%RH T:26C  Up:120s
 
 ```
 EnvMon-Station/
-├── README.md
-├── EnvMon/
-│   ├── Core/
-│   │   ├── Src/freertos.c      # 四个任务、队列、报警、标定逻辑（主要用户代码）
-│   │   ├── Src/main.c          # 时钟/外设初始化、printf 重定向
-│   │   └── Inc/                # 头文件与 FreeRTOSConfig.h（堆 8192）
-│   ├── Drivers/
-│   │   ├── BSP/oled/           # SSD1306 驱动（zeruns/江协移植版）
-│   │   ├── BSP/dht11/          # DHT11 单总线驱动（DWT 微秒延时）
-│   │   └── HAL/                # ST HAL 库（CubeMX 生成）
-│   └── MDK-ARM/                # Keil 工程 + 编译产物 hex
+├── README.md                       # 本文件
+├── .gitignore                      # 编译产物排除规则（.map / build_log 等）
+└── EnvMon/
+    ├── Core/                       # 应用层（CubeMX 生成框架 + 用户代码）
+    │   ├── Inc/
+    │   │   ├── main.h              # 全局引入 + 引脚宏（Buzzer_Pin 等 User Label）
+    │   │   ├── FreeRTOSConfig.h    # RTOS 内核配置（堆 8192 在这里改）
+    │   │   ├── adc.h / dma.h / gpio.h / i2c.h / usart.h   # 各外设初始化声明
+    │   │   └── stm32f1xx_hal_conf.h / stm32f1xx_it.h      # HAL 裁剪配置 / 中断声明
+    │   └── Src/
+    │       ├── main.c              # 入口：时钟 72MHz、外设初始化、printf 重定向、Boot OK
+    │       ├── freertos.c          # ★ 主要用户代码：四个任务、双队列、报警、标定逻辑
+    │       ├── adc.c / dma.c / gpio.c / i2c.c / usart.c   # 各外设初始化实现（CubeMX 生成）
+    │       ├── stm32f1xx_it.c      # 中断入口
+    │       ├── stm32f1xx_hal_timebase_tim.c  # HAL 时基 = TIM4（SysTick 让给 FreeRTOS）
+    │       └── stm32f1xx_hal_msp.c / system_stm32f1xx.c   # HAL 底层挂钩 / 系统初始化
+    ├── Drivers/
+    │   ├── BSP/                    # 板级支持包（手写的设备驱动，自下而上分层）
+    │   │   ├── oled/               # SSD1306 驱动（zeruns/江协移植版，LGPL-3.0）
+    │   │   │   ├── OLED.c / OLED.h         # 显示 API（ShowString / Clear / Update）
+    │   │   │   └── OLED_Data.c / OLED_Data.h  # 字库（ASCII 6x8/8x16 + 汉字字模）
+    │   │   └── dht11/              # DHT11 单总线驱动（自研）
+    │   │       └── dht11.c / dht11.h       # DWT 微秒延时 / 时序驱动 / 校验和
+    │   ├── CMSIS/                  # ARM 内核头文件（Cortex-M3 寄存器定义）
+    │   └── STM32F1xx_HAL_Driver/   # ST 官方 HAL 库（CubeMX 按需引入）
+    ├── Middlewares/
+    │   └── Third_Party/FreeRTOS/   # FreeRTOS 内核源码 + CMSIS-RTOS2 兼容层
+    └── MDK-ARM/                    # Keil 工程
+        ├── EnvMon.uvprojx          # ★ 双击这个打开工程
+        ├── startup_stm32f103xb.s   # 启动文件（中断向量表，进入 main 前的汇编）
+        └── EnvMon/
+            └── EnvMon.hex          # 编译产物，可直接烧录
 ```
+
+**找代码的导航口诀**：看任务逻辑 → `Core/Src/freertos.c`；看外设怎么初始化 → `Core/Src/` 对应的 `.c`；看驱动怎么实现 → `Drivers/BSP/`；改 RTOS 配置（堆/时间片）→ `Core/Inc/FreeRTOSConfig.h`。
 
 ## 开发历程
 
